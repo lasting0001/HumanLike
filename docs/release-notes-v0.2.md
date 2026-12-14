@@ -21,7 +21,7 @@
 | Arena / CuteChess / Banksia（UCI） | 引擎选 exe，协议 UCI |
 | 象棋巫师 / 兵河五四（UCCI） | 引擎选 exe，协议 UCCI |
 
-参数说明见 [棋软使用说明](../棋软使用说明.md)。
+参数说明见 [棋软使用说明](https://github.com/lasting0001/HumanLike/blob/main/%E6%A3%8B%E8%BD%AF%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md)。
 
 ## 参数一览
 
@@ -32,7 +32,7 @@
 ## 验收
 
 25 项全部通过：perft 1–4 = 44 / 1920 / 79666 / 3290240；UCI/UCCI 双握手；19 个参数在两种语法下全部可设；MultiPV；`movetime` 生效；`stop` 15–20 ms 响应；自对弈合法。
-详见 [docs/acceptance.md](../docs/acceptance.md)。
+详见 [docs/acceptance.md](https://github.com/lasting0001/HumanLike/blob/main/docs/acceptance.md)。
 
 ## 已知限制
 
@@ -45,4 +45,4 @@
 
 ## 许可
 
-引擎核心 LGPL-2.1（ElephantEye 3.31, Morning Yellow）。源码见仓库，补丁见 `patches/`。
+引擎核心 LGPL-2.1（ElephantEye 3.31, Morning Yellow）。源码见 [仓库](https://github.com/lasting0001/HumanLike)，补丁见 `patches/`。
