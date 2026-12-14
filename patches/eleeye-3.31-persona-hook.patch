@@ -1,0 +1,370 @@
+diff --git a/eleeye/eleeye.cpp b/eleeye/eleeye.cpp
+index 56b0dc2..1f5bc0d 100644
+--- a/eleeye/eleeye.cpp
++++ b/eleeye/eleeye.cpp
+@@ -29,6 +29,57 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ #include "hash.h"
+ #include "search.h"
+ 
++#ifdef _WIN32
++  #include <windows.h>
++#else
++  #include <dlfcn.h>
++#endif
++
++// [persona patch] external evaluator injection (classic ElephantEye 3.15 ABI)
++typedef int (__cdecl *EvalFn)(const PositionStruct *, int, int);
++static void *g_hEvalDll = NULL;
++
++static void FreeEvalApi(void) {
++  if (g_hEvalDll != NULL) {
++#ifdef _WIN32
++    FreeLibrary((HMODULE) g_hEvalDll);
++#else
++    dlclose(g_hEvalDll);
++#endif
++    g_hEvalDll = NULL;
++  }
++  Search.Evaluate = NULL;
++}
++
++static bool LoadEvalApi(const char *szFile) {
++  FreeEvalApi();
++  if (szFile == NULL || szFile[0] == '\0') {
++    return true;
++  }
++#ifdef _WIN32
++  g_hEvalDll = (void *) LoadLibraryA(szFile);
++  if (g_hEvalDll == NULL) {
++    return false;
++  }
++  Search.Evaluate = (EvalFn) GetProcAddress((HMODULE) g_hEvalDll, "Evaluate");
++#else
++  g_hEvalDll = dlopen(szFile, RTLD_LAZY);
++  if (g_hEvalDll == NULL) {
++    return false;
++  }
++  Search.Evaluate = (EvalFn) dlsym(g_hEvalDll, "Evaluate");
++#endif
++  if (Search.Evaluate == NULL) {
++    FreeEvalApi();
++    printf("info string evalapi load failed: %s\n", szFile);
++    fflush(stdout);
++    return false;
++  }
++  printf("info string evalapi loaded: %s\n", szFile);
++  fflush(stdout);
++  return true;
++}
++
+ const int INTERRUPT_COUNT = 4096; // 搜索若干结点后调用中断
+ 
+ inline void PrintLn(const char *sz) {
+@@ -36,7 +87,10 @@ inline void PrintLn(const char *sz) {
+   fflush(stdout);
+ }
+ 
+-int main(void) {
++// [persona patch] entry point renamed from main() to UcciMain()
++extern "C" int UcciMain(void);
++
++int UcciMain(void) {
+   int i;
+   bool bPonderTime;
+   UcciCommStruct UcciComm;
+@@ -59,6 +113,7 @@ int main(void) {
+   Search.nCountMask = INTERRUPT_COUNT - 1;
+   Search.nRandomMask = 0;
+   Search.rc4Random.InitRand();
++  Search.Evaluate = NULL;
+   PrintLn("id name ElephantEye");
+   PrintLn("id version 3.31");
+   PrintLn("id copyright 2004-2016 www.xqbase.com");
+@@ -79,6 +134,7 @@ int main(void) {
+   PrintLn("option knowledge type combo var none var small var medium var large default large");
+   PrintLn("option randomness type combo var none var tiny var small var medium var large var huge default none");
+   PrintLn("option newgame type button");
++  PrintLn("option evalapi type string default ");
+   PrintLn("ucciok");
+ 
+   // 以下是接收指令和提供对策的循环体
+@@ -129,6 +185,18 @@ int main(void) {
+           LocatePath(Search.szBookFile, UcciComm.szOption);
+         }
+         break;
++      // [persona patch] load external evaluator, empty string restores built-in
++      case UCCI_OPTION_EVALAPI:
++        if (UcciComm.szOption[0] == '\0') {
++          FreeEvalApi();
++        } else if (AbsolutePath(UcciComm.szOption)) {
++          LoadEvalApi(UcciComm.szOption);
++        } else {
++          char szEvalFile[1024];
++          LocatePath(szEvalFile, UcciComm.szOption);
++          LoadEvalApi(szEvalFile);
++        }
++        break;
+       case UCCI_OPTION_HASHSIZE:
+         DelHash();
+         i = 19; // 小于1，分配0.5M置换表
+@@ -243,6 +311,7 @@ int main(void) {
+       break;
+     }
+   }
++  FreeEvalApi();
+   DelHash();
+   PrintLn("bye");
+   return 0;
+diff --git a/eleeye/search.cpp b/eleeye/search.cpp
+index 0a5f21c..190b315 100644
+--- a/eleeye/search.cpp
++++ b/eleeye/search.cpp
+@@ -28,9 +28,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ #include "position.h"
+ #include "hash.h"
+ #ifndef CCHESS_A3800
+-  #include "ucci.h"
+   #include "book.h"
+ #endif
++#if !defined(CCHESS_A3800) && !defined(HUMANLIKE_NO_UCCI)
++  #include "ucci.h"
++#endif
+ #include "movesort.h"
+ #include "search.h"
+ 
+@@ -57,7 +59,7 @@ static struct {
+   MoveSortStruct MoveSort;            // 根结点的着法序列
+ } Search2;
+ 
+-#ifndef CCHESS_A3800
++#if !defined(CCHESS_A3800) && !defined(HUMANLIKE_NO_UCCI)
+ 
+ void BuildPos(PositionStruct &pos, const UcciCommStruct &UcciComm) {
+   int i, mv;
+@@ -96,7 +98,7 @@ static bool Interrupt(void) {
+     return false;
+   }
+ 
+-#ifdef CCHESS_A3800
++#if defined(CCHESS_A3800) || defined(HUMANLIKE_NO_UCCI)
+   return false;
+ #else
+   UcciCommStruct UcciComm;
+@@ -213,7 +215,9 @@ static int HarmlessPruning(const PositionStruct &pos, int vlBeta) {
+ // 调整型局面评价函数
+ inline int Evaluate(const PositionStruct &pos, int vlAlpha, int vlBeta) {
+   int vl;
+-  vl = Search.bKnowledge ? pos.Evaluate(vlAlpha, vlBeta) : pos.Material();
++  // [persona patch] prefer injected evaluator, fall back to built-in one
++  vl = !Search.bKnowledge ? pos.Material() :
++      (Search.Evaluate != NULL ? Search.Evaluate(&pos, vlAlpha, vlBeta) : pos.Evaluate(vlAlpha, vlBeta));
+   return vl == pos.DrawValue() ? vl - 1 : vl;
+ }
+ 
+@@ -859,3 +863,134 @@ void SearchMain(int nDepth) {
+   fflush(stdout);
+ #endif
+ }
++
++// [persona patch] headless root search: best move plus per-move root scores
++int SearchThink(PositionStruct &pos, int nDepth, int nTimeMs, ThinkResult &res, int64_t llMaxNodes) {
++  int i, j, d, n, cnt, mv, vl, iBest, nBestScore, key, k;
++  int64_t llStart;
++  bool bTimeout;
++  uint16_t wmvPv[128];
++  MoveStruct mvs[MAX_GEN_MOVES];
++  int wvlRoot[MAX_GEN_MOVES];
++  int wvlPrev[MAX_GEN_MOVES];
++  int nOrder[MAX_GEN_MOVES];
++
++  res.mvBest = 0;
++  res.vlBest = -MATE_VALUE;
++  res.nDepth = res.nNodes = res.nTime = res.nCount = 0;
++  if (nDepth <= 0 || pos.IsDraw() || pos.RepStatus(3) > 0) {
++    return 0;
++  }
++
++  Search.pos = pos;
++  Search.nBanMoves = 0;
++  Search.nGoMode = GO_MODE_INFINITY;
++  Search.bQuit = Search.bPonder = Search.bDraw = Search.bIdle = false;
++  Search.bNullMove = Search.bUseHash = Search.bKnowledge = true;
++  Search.nCountMask = 0x3FFFFFFF;
++  Search2.bStop = Search2.bPonderStop = Search2.bPopPv = Search2.bPopCurrMove = false;
++  Search2.nAllNodes = Search2.nMainNodes = Search2.nUnchanged = 0;
++  Search2.wmvPvLine[0] = 0;
++  ClearKiller(Search2.wmvKiller);
++  ClearHistory();
++  ClearHash();
++  llStart = GetTime();
++
++  n = Search.pos.GenAllMoves(mvs);
++  cnt = 0;
++  for (i = 0; i < n && cnt < MAX_GEN_MOVES; i ++) {
++    mv = mvs[i].wmv;
++    if (Search.pos.MakeMove(mv)) {
++      Search.pos.UndoMakeMove();
++      res.wmv[cnt] = (uint16_t) mv;
++      wvlRoot[cnt] = 0;
++      wvlPrev[cnt] = 0;
++      nOrder[cnt] = cnt;
++      cnt ++;
++    }
++  }
++  res.nCount = cnt;
++  if (cnt == 0) {
++    return 0;
++  }
++
++  for (d = 1; d <= nDepth; d ++) {
++    bTimeout = false;
++    iBest = nOrder[0];
++    nBestScore = -MATE_VALUE;
++    for (j = 0; j < cnt; j ++) {
++      i = nOrder[j];
++      mv = res.wmv[i];
++      if (!Search.pos.MakeMove(mv)) {
++        continue;
++      }
++      vl = -SearchPV(-MATE_VALUE, MATE_VALUE, d - 1, wmvPv);
++      Search.pos.UndoMakeMove();
++      wvlRoot[i] = vl;
++      if (vl > nBestScore) {
++        nBestScore = vl;
++        iBest = i;
++      }
++      if (nTimeMs > 0 && (int) (GetTime() - llStart) >= nTimeMs) {
++        bTimeout = true;
++        break;
++      }
++      if (llMaxNodes > 0 && (int64_t) Search2.nAllNodes > llMaxNodes) {
++        bTimeout = true;
++        break;
++      }
++      if (Search2.bStop) {
++        bTimeout = true;
++        break;
++      }
++    }
++    if (bTimeout) {
++      // discard the partially searched iteration, keep previous depth scores
++      for (i = 0; i < cnt; i ++) {
++        wvlRoot[i] = wvlPrev[i];
++      }
++      break;
++    }
++    for (i = 0; i < cnt; i ++) {
++      wvlPrev[i] = wvlRoot[i];
++    }
++    res.mvBest = (uint16_t) res.wmv[iBest];
++    res.vlBest = nBestScore;
++    res.nDepth = d;
++    for (j = 1; j < cnt; j ++) {
++      key = nOrder[j];
++      k = j - 1;
++      while (k >= 0 && wvlRoot[nOrder[k]] < wvlRoot[key]) {
++        nOrder[k + 1] = nOrder[k];
++        k --;
++      }
++      nOrder[k + 1] = key;
++    }
++    if (nBestScore > WIN_VALUE || nBestScore < -WIN_VALUE) {
++      break;
++    }
++  }
++
++  for (i = 0; i < cnt; i ++) {
++    res.wvl[i] = wvlRoot[i];
++  }
++  // make bestmove agree with the reported root scores
++  if (cnt > 0) {
++    iBest = 0;
++    for (i = 1; i < cnt; i ++) {
++      if (res.wvl[i] > res.wvl[iBest]) {
++        iBest = i;
++      }
++    }
++    res.mvBest = res.wmv[iBest];
++    res.vlBest = res.wvl[iBest];
++  }
++  res.nNodes = Search2.nAllNodes;
++  res.nTime = (int) (GetTime() - llStart);
++  return res.mvBest;
++}
++
++// [persona patch] cooperative abort for the UCI front end
++void SearchStop(void) {
++  Search2.bStop = true;
++}
+diff --git a/eleeye/search.h b/eleeye/search.h
+index 2c27b22..5a3bd3f 100644
+--- a/eleeye/search.h
++++ b/eleeye/search.h
+@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ 
+ #include "../base/base.h"
+ #include "../base/rc4prng.h"
+-#ifndef CCHESS_A3800
++#if !defined(CCHESS_A3800) && !defined(HUMANLIKE_NO_UCCI)
+   #include "ucci.h"
+ #endif
+ #include "pregen.h"
+@@ -50,6 +50,8 @@ struct SearchStruct {
+   int nRandomMask, nBanMoves;        // 随机性屏蔽位和禁着数
+   uint16_t wmvBanList[MAX_MOVE_NUM]; // 禁着列表
+   char szBookFile[1024];             // 开局库
++  // [persona patch] external evaluation hook (restored from ElephantEye 3.15)
++  int (__cdecl *Evaluate)(const PositionStruct *, int, int);
+ #ifdef CCHESS_A3800
+   int mvResult;                      // 返回着法
+ #endif
+@@ -57,7 +59,18 @@ struct SearchStruct {
+ 
+ extern SearchStruct Search;
+ 
+-#ifndef CCHESS_A3800
++// [persona patch] headless search API, returns best move plus root move scores
++struct ThinkResult {
++  uint16_t mvBest;
++  int nDepth, nNodes, nTime, vlBest, nCount;
++  uint16_t wmv[MAX_GEN_MOVES];
++  int wvl[MAX_GEN_MOVES];
++};
++
++int SearchThink(PositionStruct &pos, int nDepth, int nTimeMs, ThinkResult &res, int64_t llMaxNodes = 0);
++void SearchStop(void);
++
++#if !defined(CCHESS_A3800) && !defined(HUMANLIKE_NO_UCCI)
+ 
+ // UCCI局面构造过程
+ void BuildPos(PositionStruct &pos, const UcciCommStruct &UcciComm);
+diff --git a/eleeye/ucci.cpp b/eleeye/ucci.cpp
+index 980452f..ed49082 100644
+--- a/eleeye/ucci.cpp
++++ b/eleeye/ucci.cpp
+@@ -177,6 +177,11 @@ UcciCommEnum IdleLine(UcciCommStruct &UcciComm, bool bDebug) {
+       UcciComm.Option = UCCI_OPTION_HASHSIZE;
+       UcciComm.nSpin = Str2Digit(lp, 0, 1024);
+ 
++    // [persona patch] (10-b) "evalapi"选项，指定外部局面评价库
++    } else if (StrEqvSkip(lp, "evalapi ")) {
++      UcciComm.Option = UCCI_OPTION_EVALAPI;
++      UcciComm.szOption = lp;
++
+     // (11) "threads"选项
+     } else if (StrEqvSkip(lp, "threads ")) {
+       UcciComm.Option = UCCI_OPTION_THREADS;
+diff --git a/eleeye/ucci.h b/eleeye/ucci.h
+index 4436002..3de3d1b 100644
+--- a/eleeye/ucci.h
++++ b/eleeye/ucci.h
+@@ -20,7 +20,8 @@ const int UCCI_MAX_DEPTH = 32; // UCCI
+ enum UcciOptionEnum {
+   UCCI_OPTION_UNKNOWN, UCCI_OPTION_BATCH, UCCI_OPTION_DEBUG, UCCI_OPTION_PONDER, UCCI_OPTION_USEHASH, UCCI_OPTION_USEBOOK, UCCI_OPTION_USEEGTB,
+   UCCI_OPTION_BOOKFILES, UCCI_OPTION_EGTBPATHS, UCCI_OPTION_HASHSIZE, UCCI_OPTION_THREADS, UCCI_OPTION_PROMOTION,
+-  UCCI_OPTION_IDLE, UCCI_OPTION_PRUNING, UCCI_OPTION_KNOWLEDGE, UCCI_OPTION_RANDOMNESS, UCCI_OPTION_STYLE, UCCI_OPTION_NEWGAME
++  UCCI_OPTION_IDLE, UCCI_OPTION_PRUNING, UCCI_OPTION_KNOWLEDGE, UCCI_OPTION_RANDOMNESS, UCCI_OPTION_STYLE, UCCI_OPTION_NEWGAME,
++  UCCI_OPTION_EVALAPI
+ }; // 由"setoption"指定的选项
+ enum UcciRepetEnum {
+   UCCI_REPET_ALWAYSDRAW, UCCI_REPET_CHECKBAN, UCCI_REPET_ASIANRULE, UCCI_REPET_CHINESERULE

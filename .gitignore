@@ -1,0 +1,23 @@
+# build outputs
+/dist/
+/build/*
+!/build/.gitkeep
+/dist_test/
+/clean_test/
+
+# logs and temp markers
+*.log
+*.marker
+/acc_run.log
+
+# workspace internals
+/.workbuddy/
+/.vscode/
+/.idea/
+
+# legacy upstream snapshot used only for early analysis (not required to build)
+/eleeye源码/
+
+# object files
+*.o
+*.obj
