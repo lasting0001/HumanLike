@@ -4,7 +4,7 @@
 
 不追求最强，追求像人：会看走眼、会漏算、有棋风、有心情、思考时间像人。
 
-[![Release](https://img.shields.io/badge/release-v0.2-blue)](../../releases)
+[![Release](https://img.shields.io/badge/release-v0.2-blue)](https://github.com/lasting0001/HumanLike/releases)
 [![License](https://img.shields.io/badge/license-LGPL--2.1-green)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 
@@ -19,7 +19,7 @@
 
 ## 下载与接入
 
-从 [Releases](../../releases) 下载 `HumanLike_v0.2.exe`，然后：
+从 [Releases](https://github.com/lasting0001/HumanLike/releases/latest) 下载 `HumanLike_v0.2.exe`，然后：
 
 | 棋软 | 设置 |
 |---|---|
